@@ -1,13 +1,152 @@
-// This is your Prisma schema file,
-// learn more about it in the docs: https://pris.ly/d/prisma-schema
-
-// Get a free hosted Postgres database in seconds: `npx create-db`
-
 generator client {
-  provider = "prisma-client"
-  output   = "../src/generated/prisma"
+  provider = "prisma-client-js"
 }
 
 datasource db {
-  provider = "postgresql"
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+model User {
+  id           String         @id @default(cuid())
+  email        String         @unique
+  passwordHash String
+  role         String         // VENDOR or STORE_OWNER
+  name         String
+  company      String?
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+
+  stores        Store[]
+  vendor        Vendor?
+  notifications Notification[]
+}
+
+model Store {
+  id           String    @id @default(cuid())
+  name         String
+  address      String?
+  ownerId      String
+  posConnected Boolean   @default(false)
+  posType      String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  owner             User                    @relation(fields: [ownerId], references: [id])
+  products          Product[]
+  orders            Order[]
+  vendorAssignments VendorStoreAssignment[]
+}
+
+model Vendor {
+  id          String   @id @default(cuid())
+  companyName String
+  userId      String   @unique
+  createdAt   DateTime @default(now())
+
+  user             User                    @relation(fields: [userId], references: [id])
+  orders           Order[]
+  storeAssignments VendorStoreAssignment[]
+}
+
+model VendorStoreAssignment {
+  id         String   @id @default(cuid())
+  vendorId   String
+  storeId    String
+  status     String   @default("ACTIVE") // ACTIVE, REVOKED
+  invitedBy  String?  // userId who created assignment
+  assignedAt DateTime @default(now())
+
+  vendor Vendor @relation(fields: [vendorId], references: [id])
+  store  Store  @relation(fields: [storeId], references: [id])
+
+  @@unique([vendorId, storeId])
+  @@index([storeId, status])
+}
+
+model Product {
+  id                String    @id @default(cuid())
+  name              String
+  sku               String
+  category          String?
+  brand             String?
+  unitCost          Float
+  storeId           String
+  currentQuantity   Int       @default(0)
+  lowStockThreshold Int       @default(10)
+  externalId        String?   // POS system item ID (e.g. Square catalog ID)
+  externalSync      Boolean   @default(false) // true = managed by POS, false = manual
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  deletedAt         DateTime? // soft delete
+
+  store              Store               @relation(fields: [storeId], references: [id])
+  inventorySnapshots InventorySnapshot[]
+  orderLineItems     OrderLineItem[]
+
+  @@unique([sku, storeId])
+  @@unique([externalId, storeId])
+  @@index([storeId, deletedAt])
+}
+
+model InventorySnapshot {
+  id             String   @id @default(cuid())
+  productId      String
+  quantityBefore Int      @default(0)
+  quantityAfter  Int      @default(0)
+  quantityChange Int      @default(0)
+  reason         String   // INITIAL, MANUAL_COUNT, RECEIPT, SALE, RETURN, DAMAGE, POS_SYNC, ADJUSTMENT
+  notes          String?
+  createdBy      String?  // userId who made the change
+  snapshotAt     DateTime @default(now())
+
+  product Product @relation(fields: [productId], references: [id])
+
+  @@index([productId, snapshotAt])
+}
+
+model Order {
+  id             String   @id @default(cuid())
+  vendorId       String
+  storeId        String
+  status         String   @default("PENDING") // PENDING, APPROVED, REJECTED, DELIVERED, CANCELLED
+  totalAmount    Float    @default(0)
+  notes          String?
+  idempotencyKey String?  @unique
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  vendor    Vendor          @relation(fields: [vendorId], references: [id])
+  store     Store           @relation(fields: [storeId], references: [id])
+  lineItems OrderLineItem[]
+
+  @@index([storeId, status])
+  @@index([vendorId, createdAt])
+}
+
+model OrderLineItem {
+  id        String @id @default(cuid())
+  orderId   String
+  productId String
+  quantity  Int
+  unitCost  Float
+  lineTotal Float
+
+  order   Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id])
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  type      String   // LOW_STOCK, ORDER_SUBMITTED, ORDER_APPROVED, ORDER_REJECTED, ORDER_DELIVERED, POS_CONNECTED, VENDOR_ASSIGNED, VENDOR_REMOVED
+  title     String
+  message   String
+  read      Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([userId, read, createdAt])
 }
